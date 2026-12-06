@@ -19,7 +19,14 @@ once per scalar parameter. An array parameter may instead use
 `TransformVariables.UnitSimplex(K)`: it consumes K-1 input coordinates in the
 parameter's position, produces K scalar graph values, and contributes one block
 Jacobian. K=1 consumes no input coordinates. This uses the library's centered
-stick-breaking convention. Multiple blocks and scalar transforms may coexist.
+stick-breaking convention. A variable with a prebuilt `LKJCholesky(d, η)` prior
+(`prior = LKJCholesky(d, η); L ~ prior`) takes `TransformVariables.CorrCholeskyFactor(d)`:
+it consumes d(d-1)/2 input coordinates and its nodes receive the `Cholesky`
+factorization of a correlation matrix, read through its factor, as in `L.L`.
+In graphs evaluated as loops, ordinary Enzyme Reverse differentiates `Matrix(L)`
+correctly only with runtime activity (`Enzyme.set_runtime_activity`); `L.L * L.U`
+computes the same matrix without it.
+Multiple blocks and scalar transforms may coexist.
 Transforms are explicit: the adapter does not infer a support from a prior.
 
 The graph is prepared once. Stochastic factors use their declared `nodefunction`,
@@ -42,7 +49,7 @@ evaluate the same density:
 
 Evaluation owns its workspace and does not modify the parameter vector.
 
-This backend supports univariate and multivariate distribution factors, including discrete
+This backend supports univariate, multivariate and `LKJCholesky` distribution factors, including discrete
 observations, native `Uninformative()` factors, and deterministic outputs that are real
 scalars or real arrays.
 An uninformative factor adds no prior term. Its parameter still contributes the

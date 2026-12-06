@@ -395,3 +395,38 @@ end
     end
     @test allequal(counts)
 end
+
+# A vector parameter makes the graph array-valued, so its batches follow from a
+# representative evaluation. Tracing `a[i] ~ Normal(mean = mu, var = 1.0)` creates
+# the arithmetic `a[i] - mu`, which the deterministic mean of `y[i]` reuses.
+@model function shared_traced_arithmetic(y, N)
+    beta ~ MvNormalMeanScalePrecision(zeros(2), 1.0)
+    mu ~ Normal(mean = 0.0, var = 1.0)
+    for i in 1:N
+        a[i] ~ Normal(mean = mu, var = 1.0)
+        y[i] ~ Normal(mean = getindex(beta, 1) * (a[i] - mu), var = 1.0)
+    end
+end
+
+@testset "Deterministic nodes that reuse traced factor arithmetic stay batched" begin
+    N = 100
+    y = [sin(0.3i) for i in 1:N]
+    p = logdensity_model(shared_traced_arithmetic(; N); data = (; y), parameters = (:beta, :mu, :a))
+    @test nameof(typeof(p)) == :BatchedGraphLogDensity
+    lognormal(x, m) = -(log(2pi) + abs2(x - m)) / 2
+    function reference(q)
+        beta, mu, a = q[1:2], q[3], q[4:end]
+        return sum(lognormal.(beta, 0.0)) + lognormal(mu, 0.0) + sum(lognormal.(a, mu)) +
+            sum(lognormal(y[i], beta[1] * (a[i] - mu)) for i in 1:N)
+    end
+    for q in ([0.4, -0.2, 0.1, (0.05 .* cos.(1:N))...], [-0.7, 0.3, -0.5, (0.2 .* sin.(1:N))...])
+        g = zero(q)
+        _, value = Enzyme.autodiff(ReverseWithPrimal, LogDensityProblems.logdensity,
+            Active, Const(p), Duplicated(copy(q), g))
+        @test value ≈ reference(q) rtol = 1.0e-12
+        @test LogDensityProblems.logdensity(p, q) ≈ value rtol = 1.0e-14
+        h = 1.0e-6
+        fd = [(reference(q .+ h .* (1:length(q) .== j)) - reference(q .- h .* (1:length(q) .== j))) / 2h for j in eachindex(q)]
+        @test g ≈ fd rtol = 1.0e-6 atol = 1.0e-6
+    end
+end

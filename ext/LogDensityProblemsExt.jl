@@ -4,7 +4,9 @@ using RxInfer
 import LogDensityProblems
 import TransformVariables
 import RxInfer: GraphPPL, MessagePassingRulesBase, logdensity_model
-import LinearAlgebra: UniformScaling, dot
+import LinearAlgebra
+import LinearAlgebra: Cholesky, UniformScaling, dot
+import Distributions: LKJCholesky
 
 # Only structure is encoded in these types. Numerical data remain runtime fields.
 struct ParameterRef{I} end
@@ -47,6 +49,36 @@ end
 # The coordinates of a multivariate variable, such as `β ~ MvNormal(...)`, as
 # the vector its factors and deterministic nodes receive.
 @inline collect_coordinates(xs::Vararg{Real}) = [xs...]
+
+# The value of a variable sampled by `LKJCholesky(n, η)`: the n×n lower factor,
+# column-major, as the `Cholesky` that LKJCholesky's `logpdf` and the model's
+# deterministic nodes receive. Its coordinates come from a
+# `TransformVariables.CorrCholeskyFactor(n)` block (logdensity_coordinates.jl).
+@inline function cholesky_coordinates(xs::Vararg{Real, N}) where {N}
+    n = isqrt(N)
+    return Cholesky(reshape([xs...], n, n), 'L', 0)
+end
+
+# What a sampled variable is in the graph: a scalar (`nothing`), a vector of
+# `length(distribution)` coordinates, or a Cholesky factor.
+struct CholeskyShape
+    n::Int
+end
+variable_shape(::UnivariateDistribution) = nothing
+variable_shape(distribution::LKJCholesky) = CholeskyShape(distribution.d)
+variable_shape(distribution::Distribution) = length(distribution)
+coordinate_count(n::Int) = n
+coordinate_count(shape::CholeskyShape) = shape.n^2
+coordinate_value(::Int) = collect_coordinates
+coordinate_value(::CholeskyShape) = cholesky_coordinates
+# A representative value of the variable, for the sizes of its readers.
+representative_variable(n::Int, value) = fill(value, n)
+representative_variable(shape::CholeskyShape, value) = Cholesky(Matrix{Float64}(LinearAlgebra.I, shape.n, shape.n), 'L', 0)
+
+# Node results that are computed once and read whole: real arrays, and the
+# Cholesky factor of an LKJCholesky variable.
+array_like(value) = value isa AbstractArray || value isa Cholesky
+real_array_like(value) = value isa AbstractArray{<:Real} || value isa Cholesky{<:Real}
 
 include("logdensity_mixtures.jl")
 include("logdensity_coordinates.jl")
@@ -106,7 +138,7 @@ reference_expr(::Type{T}) where {T <: Tuple} = Expr(:tuple, map(reference_expr, 
         args = map(reference_expr, fieldtypes(fieldtype(operation, :args)))
         value = Symbol(:v_, i)
         push!(body.args, :($value = problem.operations[$i].f($(args...))))
-        push!(body.args, :($value isa Union{Real, AbstractArray{<:Real}} || throw(ArgumentError("node outputs must be real scalars or real arrays"))))
+        push!(body.args, :($value isa Real || real_array_like($value) || throw(ArgumentError("node outputs must be real scalars or real arrays"))))
     end
     for ref in fieldtypes(S)
         push!(body.args, :(lp += $(reference_expr(ref))))
@@ -343,7 +375,7 @@ end
     return quote
         $(hoisted...)
         value = batch.f($(args...))
-        value isa AbstractArray{<:Real} || throw(ArgumentError("array node outputs must be real arrays"))
+        real_array_like(value) || throw(ArgumentError("array node outputs must be real arrays"))
         value
     end
 end
@@ -731,12 +763,20 @@ end
 """
 Representative values of a graph's operations: each coordinate at its transform's
 value at 0, constants as given, and each listed operation computed from those.
-`nothing` marks a factor score, which is scalar by construction and is not evaluated.
+`nothing` marks a factor score or traced factor arithmetic, which is scalar by
+construction and is not evaluated. Traced arithmetic is shared with deterministic
+nodes that compute the same expression, so an evaluated operation that reads it
+computes it then.
 """
 function representative_values!(values, operations, scores_only, parameters, constants)
     value(r::RuntimeParameterRef) = parameters[r.index]
     value(r::RuntimeConstantRef) = constants[r.index]
-    value(r::RuntimeResultRef) = values[r.index]
+    function value(r::RuntimeResultRef)
+        v = values[r.index]
+        isnothing(v) || return v
+        op = operations[r.index]
+        return values[r.index] = op.f(map(value, op.args)...)
+    end
     value(rs::Tuple) = map(value, rs)
     for i in (length(values) + 1):length(operations)
         op = operations[i]
@@ -778,13 +818,14 @@ function parameter_labels(context, name)
 end
 
 """
-The length of each multivariate stochastic variable, `nothing` for a scalar one.
+The shape of each stochastic variable (`variable_shape`): `nothing` for a scalar,
+the length of a multivariate one, or the `CholeskyShape` of an LKJCholesky one.
 It is the length of the distribution that samples the variable, built from
 representative inputs: constants as given, a parameter at its transform's
 value at 0, and deterministic nodes computed from those.
 """
 function variable_lengths(samplers, producers, parameter_transforms, fixed_value)
-    lengths = Dict{GraphPPL.NodeLabel, Union{Nothing, Int}}()
+    lengths = Dict{GraphPPL.NodeLabel, Union{Nothing, Int, CholeskyShape}}()
     visiting = Set{GraphPPL.NodeLabel}()
     function representative(label)
         label isa Tuple && return map(representative, label)
@@ -795,7 +836,7 @@ function variable_lengths(samplers, producers, parameter_transforms, fixed_value
         n = variable_length(label)
         haskey(samplers, label) || haskey(parameter_transforms, label) || return fixed_value(label)
         value = first(coordinate_and_logjac(get(parameter_transforms, label, identity), 0.0))
-        return isnothing(n) ? value : fill(value, n)
+        return isnothing(n) ? value : representative_variable(n, value)
     end
     function variable_length(label)
         haskey(lengths, label) && return lengths[label]
@@ -805,7 +846,7 @@ function variable_lengths(samplers, producers, parameter_transforms, fixed_value
         f, inputs = samplers[label]
         distribution = f isa Distribution ? f : f(map(representative, inputs)...)
         delete!(visiting, label)
-        return lengths[label] = distribution isa UnivariateDistribution ? nothing : length(distribution)
+        return lengths[label] = variable_shape(distribution)
     end
     return variable_length
 end
@@ -828,8 +869,15 @@ function prepare(model, data, parameters, transforms, evaluation = :traced)
     length(unique(parameters)) == length(parameters) || throw(ArgumentError("duplicate parameter name"))
     parameter_names = Set(parameters)
     all(name -> name in parameter_names, keys(transforms)) || throw(ArgumentError("transform for an unknown parameter"))
-    any(t -> t isa TransformVariables.UnitSimplex, transforms) &&
-        return prepare_simplex_blocks(model, data, parameters, transforms)
+    any(block_transform, transforms) &&
+        return prepare_coordinate_blocks(model, data, parameters, transforms, evaluation)
+    return prepare_graph(model, data, parameters, transforms, evaluation, Dict{Symbol, Int}(), Int[])
+end
+
+# `cholesky_blocks` maps each LKJCholesky parameter to the size of its
+# `CorrCholeskyFactor` block; `sizes` receives each parameter's number of graph
+# coordinates, in parameter order.
+function prepare_graph(model, data, parameters, transforms, evaluation, cholesky_blocks, sizes)
     all(valid_transform, transforms) || throw(ArgumentError("transforms must be identity, exp, or scalar TransformVariables transformations"))
 
     refs = Dict{GraphPPL.NodeLabel, Any}()
@@ -917,8 +965,8 @@ function prepare(model, data, parameters, transforms, evaluation = :traced)
                 return
             end
             SupportedDistribution = Distribution{<:Union{Univariate, Multivariate}}
-            (f isa Type && f <: SupportedDistribution) || f isa SupportedDistribution ||
-                throw(ArgumentError("only univariate and multivariate distribution factors are supported: $f"))
+            (f isa Type && f <: SupportedDistribution) || f isa SupportedDistribution || f isa LKJCholesky ||
+                throw(ArgumentError("only univariate, multivariate and LKJCholesky distribution factors are supported: $f"))
             samplers[out] = (f, positional_inputs(inputs[2:end]))
             if (f isa Type && f <: DiscreteDistribution) || f isa DiscreteDistribution
                 # A continuous LDP may have discrete observations. It must not
@@ -952,19 +1000,39 @@ function prepare(model, data, parameters, transforms, evaluation = :traced)
         end
     end
     lengths = variable_lengths(samplers, producers, parameter_transforms, fixed_value)
-    for name in parameters, label in parameter_labels(context, name)
-        transform = parameter_transforms[label]
-        n = lengths(label)
-        if isnothing(n)
-            push!(scalar_transforms, deepcopy(transform))
-            refs[label] = RuntimeParameterRef(length(scalar_transforms))
-        else
-            # Each element is one coordinate with the parameter's scalar transform.
-            first = length(scalar_transforms) + 1
-            foreach(_ -> push!(scalar_transforms, deepcopy(transform)), 1:n)
-            push!(operations, Operation(collect_coordinates, Tuple(RuntimeParameterRef(i) for i in first:(first + n - 1))))
-            refs[label] = RuntimeResultRef(length(operations))
+    # The coordinates of each Cholesky factor, set to the identity factor for
+    # the representative evaluation below.
+    cholesky_coordinate_ranges = UnitRange{Int}[]
+    for name in parameters
+        ncoordinates = 0
+        for label in parameter_labels(context, name)
+            transform = parameter_transforms[label]
+            n = lengths(label)
+            if isnothing(n)
+                push!(scalar_transforms, deepcopy(transform))
+                refs[label] = RuntimeParameterRef(length(scalar_transforms))
+                ncoordinates += 1
+            else
+                if n isa CholeskyShape
+                    get(cholesky_blocks, name, nothing) == n.n || throw(ArgumentError(
+                        "the LKJCholesky variable $name needs transforms = ($name = TransformVariables.CorrCholeskyFactor($(n.n)),)"
+                    ))
+                    length(parameter_labels(context, name)) == 1 ||
+                        throw(ArgumentError("CorrCholeskyFactor requires a single LKJCholesky variable: $name"))
+                end
+                # Each element is one coordinate with the parameter's scalar transform.
+                ncount = coordinate_count(n)
+                first = length(scalar_transforms) + 1
+                foreach(_ -> push!(scalar_transforms, deepcopy(transform)), 1:ncount)
+                n isa CholeskyShape && push!(cholesky_coordinate_ranges, first:(first + ncount - 1))
+                push!(operations, Operation(coordinate_value(n), Tuple(RuntimeParameterRef(i) for i in first:(first + ncount - 1))))
+                refs[label] = RuntimeResultRef(length(operations))
+                ncoordinates += ncount
+            end
         end
+        haskey(cholesky_blocks, name) && ncoordinates != cholesky_blocks[name]^2 &&
+            throw(ArgumentError("CorrCholeskyFactor requires an LKJCholesky variable of the same size: $name"))
+        push!(sizes, ncoordinates)
     end
     for label in randoms
         haskey(refs, label) || haskey(producers, label) ||
@@ -1003,6 +1071,10 @@ function prepare(model, data, parameters, transforms, evaluation = :traced)
     # Which deterministic results are arrays, from one evaluation at a representative
     # point. A graph whose representative evaluation fails keeps the scalar-only paths.
     representative_parameters = [first(coordinate_and_logjac(t, 0.0)) for t in scalar_transforms]
+    for range in cholesky_coordinate_ranges
+        n = isqrt(length(range))
+        foreach(j -> representative_parameters[range[(j - 1) * n + j]] = 1.0, 1:n)
+    end
     values = Any[]
     scalar_by_construction = Set{Int}()
     probed = Ref(true)
@@ -1018,7 +1090,7 @@ function prepare(model, data, parameters, transforms, evaluation = :traced)
     end
     is_scalar(r::RuntimeParameterRef) = true
     is_scalar(r::RuntimeConstantRef) = !(constants[r.index] isa AbstractArray)
-    is_scalar(r::RuntimeResultRef) = representative(r.index) && !(values[r.index] isa AbstractArray)
+    is_scalar(r::RuntimeResultRef) = representative(r.index) && !array_like(values[r.index])
     is_scalar(rs::Tuple) = all(is_scalar, rs)
     tracer = FactorTraceBuilder(operations, constants, constant_refs, common_arithmetic)
     trace_failures = Set{Any}()
@@ -1051,14 +1123,14 @@ function prepare(model, data, parameters, transforms, evaluation = :traced)
     # Graphs with arrays batch their scalar nodes once they are large; an array
     # result is computed once and its scalar readers share it.
     large = length(operations) >= 128 || length(scalar_transforms) >= 128
-    if large && representative(length(operations)) && (!scalar_graph || any(v -> v isa AbstractArray, values))
-        is_array = [v isa AbstractArray for v in values]
+    if large && representative(length(operations)) && (!scalar_graph || any(array_like, values))
+        is_array = [array_like(v) for v in values]
         batchable = all(eachindex(operations)) do i
             f, v = operations[i].f, values[i]
             i in scalar_by_construction ? batchable_function(f) :
-                v isa AbstractArray{<:Real} || v isa AbstractFloat || batchable_function(f) && v isa Real
+                real_array_like(v) || v isa AbstractFloat || batchable_function(f) && v isa Real
         end
-        shapes = Any[v isa AbstractArray ? size(v) : nothing for v in values]
+        shapes = Any[array_like(v) ? size(v) : nothing for v in values]
         batchable && return batch_density(scalar_transforms, constants, operations, scores, shapes, fusion_budget)
     end
     static_ops = Tuple(Operation(op.f, static_reference(op.args)) for op in operations)

@@ -1,5 +1,9 @@
 # Block coordinates expand into the scalar parameter order already understood
 # by both graph evaluators. Scalar transforms stay in the wrapped density.
+block_transform(transform) = false
+block_transform(::TransformVariables.UnitSimplex) = true
+block_transform(::TransformVariables.CorrCholeskyFactor) = true
+
 struct CoordinateBlock{T}
     transform::T
     input::UnitRange{Int}
@@ -35,6 +39,22 @@ end
     return logjac
 end
 
+@inline function expand_coordinates!(parameters, x, block::CoordinateBlock{TransformVariables.CorrCholeskyFactor})
+    # TransformVariables returns the upper factor U of the correlation matrix
+    # U'U. The graph holds the lower factor L = U' column-major, the layout of
+    # `cholesky_coordinates`; only U's upper triangle is defined.
+    U, logjac = TransformVariables.transform_and_logjac(block.transform, x[block.input])
+    isfinite(logjac) || return oftype(logjac, -Inf)
+    n = block.transform.n
+    offset = first(block.output) - 1
+    @inbounds for j in 1:n, i in 1:n
+        value = i >= j ? U[j, i] : zero(eltype(parameters))
+        isfinite(value) || return oftype(logjac, -Inf)
+        parameters[offset + (j - 1) * n + i] = value
+    end
+    return logjac
+end
+
 @inline expand_coordinates!(parameters, x, ::Tuple{}) = zero(eltype(parameters))
 @inline function expand_coordinates!(parameters, x, blocks::Tuple)
     logjac = expand_coordinates!(parameters, x, first(blocks))
@@ -51,33 +71,38 @@ function LogDensityProblems.logdensity(problem::BlockTransformedLogDensity, x::A
     return logjac + LogDensityProblems.logdensity(problem.problem, parameters)
 end
 
-function prepare_simplex_blocks(model, data, parameters, transforms)
-    # Preparing the scalar graph first retains all existing parameter and
-    # factor validation. Each simplex output is already constrained here.
-    scalar_transforms = map(t -> t isa TransformVariables.UnitSimplex ? identity : t, transforms)
-    problem = prepare(model, data, parameters, scalar_transforms)
+function prepare_coordinate_blocks(model, data, parameters, transforms, evaluation)
+    # Preparing the graph with identity coordinates for each block retains all
+    # existing parameter and factor validation. Each block's outputs are already
+    # constrained there: simplex entries, or the entries of a Cholesky factor.
+    scalar_transforms = map(t -> block_transform(t) ? identity : t, transforms)
+    cholesky_blocks = Dict{Symbol, Int}(
+        name => t.n for (name, t) in pairs(transforms) if t isa TransformVariables.CorrCholeskyFactor
+    )
+    sizes = Int[]
+    problem = prepare_graph(model, data, parameters, scalar_transforms, evaluation, cholesky_blocks, sizes)
     context = GraphPPL.getcontext(model)
     blocks = Any[]
     ninputs = 0
     noutputs = 0
-    for name in parameters
-        labels = context[name]
-        is_scalar = labels isa GraphPPL.NodeLabel
-        nlabels = is_scalar ? 1 : length(labels)
+    for (name, noutput) in zip(parameters, sizes)
         transform = get(transforms, name, identity)
         if transform isa TransformVariables.UnitSimplex
-            is_scalar && throw(ArgumentError("UnitSimplex requires an array parameter: $name"))
+            context[name] isa GraphPPL.NodeLabel && throw(ArgumentError("UnitSimplex requires an array parameter: $name"))
             dimension = TransformVariables.dimension(transform)
-            dimension + 1 == nlabels || throw(DimensionMismatch("UnitSimplex size does not match parameter $name"))
+            dimension + 1 == noutput || throw(DimensionMismatch("UnitSimplex size does not match parameter $name"))
+        elseif transform isa TransformVariables.CorrCholeskyFactor
+            # prepare_graph checked that this is one LKJCholesky variable of this size.
+            dimension = TransformVariables.dimension(transform)
         else
             # The wrapped graph applies this parameter's scalar transform and
             # its Jacobian, so the wrapper only copies its input coordinates.
             transform = identity
-            dimension = nlabels
+            dimension = noutput
         end
-        push!(blocks, CoordinateBlock(deepcopy(transform), (ninputs + 1):(ninputs + dimension), (noutputs + 1):(noutputs + nlabels)))
+        push!(blocks, CoordinateBlock(deepcopy(transform), (ninputs + 1):(ninputs + dimension), (noutputs + 1):(noutputs + noutput)))
         ninputs += dimension
-        noutputs += nlabels
+        noutputs += noutput
     end
     return BlockTransformedLogDensity(problem, Tuple(blocks), ninputs, noutputs)
 end
