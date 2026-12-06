@@ -136,6 +136,44 @@ end
     end
 end
 
+@model function lkj_matrix_regression(y, x, prior, N)
+    L ~ prior
+    C := Matrix(L)
+    r := getindex(C, 2, 1)
+    for i in 1:N
+        y[i] ~ Normal(mean = r * x[i], var = 1.0)
+    end
+end
+
+@testset "Matrix(L) in a batched graph keeps the density intact after a gradient" begin
+    # Ordinary Enzyme Reverse writes derivatives into this density's constants, an
+    # open Enzyme defect; the same call with runtime activity leaves them intact.
+    N = 200
+    x = [sin(0.37i) for i in 1:N]
+    y = [cos(0.21i) for i in 1:N]
+    prior = Distributions.LKJCholesky(2, 2.0)
+    build() = logdensity_model(
+        lkj_matrix_regression(; x, prior, N); data = (; y), parameters = (:L,),
+        transforms = (L = TV.CorrCholeskyFactor(2),)
+    )
+    expected = lkj_reference([-1.4], y, x, prior)
+    gradient = central_gradient(q -> lkj_reference(q, y, x, prior), [0.3])
+    p = build()
+    @test nameof(typeof(p.problem)) == :BatchedGraphLogDensity
+    @test LogDensityProblems.logdensity(p, [-1.4]) ≈ expected rtol = 1.0e-12
+    _, g = enzyme_gradient(p, [0.3])
+    @test g ≈ gradient rtol = 1.0e-6
+    @test_broken isapprox(LogDensityProblems.logdensity(p, [-1.4]), expected; rtol = 1.0e-12)
+    p = build()
+    g = zeros(1)
+    Enzyme.autodiff(
+        Enzyme.set_runtime_activity(ReverseWithPrimal), LogDensityProblems.logdensity,
+        Active, Const(p), Duplicated([0.3], g)
+    )
+    @test g ≈ gradient rtol = 1.0e-6
+    @test LogDensityProblems.logdensity(p, [-1.4]) ≈ expected rtol = 1.0e-12
+end
+
 @testset "LKJCholesky coordinates are declared and checked" begin
     prior = Distributions.LKJCholesky(2, 2.0)
     model = lkj_regression(; x = [0.1, 0.2], prior, N = 2)
