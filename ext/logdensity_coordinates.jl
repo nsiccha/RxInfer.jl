@@ -79,16 +79,31 @@ function prepare_coordinate_blocks(model, data, parameters, transforms, evaluati
     cholesky_blocks = Dict{Symbol, Int}(
         name => t.n for (name, t) in pairs(transforms) if t isa TransformVariables.CorrCholeskyFactor
     )
-    sizes = Int[]
+    sizes = Any[]
     problem = prepare_graph(model, data, parameters, scalar_transforms, evaluation, cholesky_blocks, sizes)
     context = GraphPPL.getcontext(model)
     blocks = Any[]
     ninputs = 0
     noutputs = 0
-    for (name, noutput) in zip(parameters, sizes)
+    for (name, size) in zip(parameters, sizes)
         transform = get(transforms, name, identity)
-        if transform isa TransformVariables.UnitSimplex
-            context[name] isa GraphPPL.NodeLabel && throw(ArgumentError("UnitSimplex requires an array parameter: $name"))
+        noutput = size.total
+        if transform isa TransformVariables.UnitSimplex && !isempty(size.vector_lengths)
+            # Multivariate variables, such as `θ ~ Dirichlet(α)` or an array of
+            # them: each variable is one simplex with its own block.
+            dimension = TransformVariables.dimension(transform)
+            length(size.vector_lengths) * (dimension + 1) == noutput && all(==(dimension + 1), size.vector_lengths) ||
+                throw(DimensionMismatch("UnitSimplex size does not match each variable of parameter $name"))
+            for _ in size.vector_lengths
+                push!(blocks, CoordinateBlock(deepcopy(transform), (ninputs + 1):(ninputs + dimension), (noutputs + 1):(noutputs + dimension + 1)))
+                ninputs += dimension
+                noutputs += dimension + 1
+            end
+            continue
+        elseif transform isa TransformVariables.UnitSimplex
+            # An array of scalar variables is one simplex.
+            context[name] isa GraphPPL.NodeLabel &&
+                throw(ArgumentError("UnitSimplex requires a multivariate variable or an array parameter: $name"))
             dimension = TransformVariables.dimension(transform)
             dimension + 1 == noutput || throw(DimensionMismatch("UnitSimplex size does not match parameter $name"))
         elseif transform isa TransformVariables.CorrCholeskyFactor

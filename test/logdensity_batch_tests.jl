@@ -1,4 +1,4 @@
-using Test, RxInfer, LogDensityProblems, Enzyme
+using Test, RxInfer, LogDensityProblems, Enzyme, LinearAlgebra
 
 @model function batched_regression(y, x, N)
     alpha ~ Normal(mean = 0.0, var = 4.0)
@@ -420,6 +420,79 @@ end
             sum(lognormal(y[i], beta[1] * (a[i] - mu)) for i in 1:N)
     end
     for q in ([0.4, -0.2, 0.1, (0.05 .* cos.(1:N))...], [-0.7, 0.3, -0.5, (0.2 .* sin.(1:N))...])
+        g = zero(q)
+        _, value = Enzyme.autodiff(ReverseWithPrimal, LogDensityProblems.logdensity,
+            Active, Const(p), Duplicated(copy(q), g))
+        @test value ≈ reference(q) rtol = 1.0e-12
+        @test LogDensityProblems.logdensity(p, q) ≈ value rtol = 1.0e-14
+        h = 1.0e-6
+        fd = [(reference(q .+ h .* (1:length(q) .== j)) - reference(q .- h .* (1:length(q) .== j))) / 2h for j in eachindex(q)]
+        @test g ≈ fd rtol = 1.0e-6 atol = 1.0e-6
+    end
+end
+
+# A user's function RxInfer does not know, with a floating scalar result.
+batch_inv_logit(x) = 1 / (1 + exp(-x))
+
+@model function user_scalar_function_chain(y, N)
+    local z, p
+    mu ~ Normal(mean = 0.0, var = 1.0)
+    sigma ~ Normal(mean = 0.0, var = 1.0)
+    for i in 1:N
+        z[i] ~ Normal(mean = 0.0, var = 1.0)
+        p[i] := batch_inv_logit(mu + sigma * z[i])
+        y[i] ~ Bernoulli(p[i])
+    end
+end
+
+@testset "Large scalar graphs with floating user functions are batched" begin
+    N = 150
+    y = [isodd(i ÷ 3) for i in 1:N]
+    p = logdensity_model(user_scalar_function_chain(; N); data = (; y), parameters = (:mu, :sigma, :z))
+    @test nameof(typeof(p)) == :BatchedGraphLogDensity
+    lognormal(x) = -(log(2pi) + abs2(x)) / 2
+    function reference(q)
+        mu, sigma, z = q[1], q[2], q[3:end]
+        eta = mu .+ sigma .* z
+        return lognormal(mu) + lognormal(sigma) + sum(lognormal, z) +
+            sum(@. ifelse(y, -log1p(exp(-eta)), -log1p(exp(eta))))
+    end
+    for q in ([0.3, 0.8, (0.4 .* sin.(1:N))...], [-0.6, -0.2, (0.9 .* cos.(1:N))...])
+        g = zero(q)
+        _, value = Enzyme.autodiff(ReverseWithPrimal, LogDensityProblems.logdensity,
+            Active, Const(p), Duplicated(copy(q), g))
+        @test value ≈ reference(q) rtol = 1.0e-12
+        @test LogDensityProblems.logdensity(p, q) ≈ value rtol = 1.0e-14
+        h = 1.0e-6
+        fd = [(reference(q .+ h .* (1:length(q) .== j)) - reference(q .- h .* (1:length(q) .== j))) / 2h for j in eachindex(q)]
+        @test g ≈ fd rtol = 1.0e-6 atol = 1.0e-6
+    end
+end
+
+@model function jittered_variance_chain(y, A, N)
+    local z
+    jitter = 1.0e-3 * I
+    s ~ Normal(mean = 0.0, var = 1.0)
+    V := exp(2 * s) * A + jitter
+    v := getindex(V, 1, 1)
+    for i in 1:N
+        z[i] ~ Normal(mean = 0.0, var = 1.0)
+        y[i] ~ Normal(mean = z[i], var = v)
+    end
+end
+
+@testset "A UniformScaling constant keeps the batched scalar type floating" begin
+    N = 150
+    y = [sin(0.3 * i) for i in 1:N]
+    p = logdensity_model(jittered_variance_chain(; A = [1.0 0.5; 0.5 1.0], N); data = (; y), parameters = (:s, :z))
+    @test nameof(typeof(p)) == :BatchedGraphLogDensity
+    lognormal(x) = -(log(2pi) + abs2(x)) / 2
+    function reference(q)
+        s, z = q[1], q[2:end]
+        v = exp(2 * s) + 1.0e-3
+        return lognormal(s) + sum(lognormal, z) + sum(@. -(log(2pi * v) + abs2(y - z) / v) / 2)
+    end
+    for q in ([0.2, (0.5 .* sin.(1:N))...], [-0.4, (0.8 .* cos.(1:N))...])
         g = zero(q)
         _, value = Enzyme.autodiff(ReverseWithPrimal, LogDensityProblems.logdensity,
             Active, Const(p), Duplicated(copy(q), g))

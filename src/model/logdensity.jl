@@ -18,8 +18,10 @@ or a multivariate variable applies independently to each element. The log absolu
 once per scalar parameter. An array parameter may instead use
 `TransformVariables.UnitSimplex(K)`: it consumes K-1 input coordinates in the
 parameter's position, produces K scalar graph values, and contributes one block
-Jacobian. K=1 consumes no input coordinates. This uses the library's centered
-stick-breaking convention. A variable with a prebuilt `LKJCholesky(d, η)` prior
+Jacobian. K=1 consumes no input coordinates. A multivariate variable of length K,
+such as `θ ~ Dirichlet(α)`, takes the same transform, and so does an array of them,
+such as `θ[m] ~ Dirichlet(α)`: each variable is one simplex block, in array order.
+This uses the library's centered stick-breaking convention. A variable with a prebuilt `LKJCholesky(d, η)` prior
 (`prior = LKJCholesky(d, η); L ~ prior`) takes `TransformVariables.CorrCholeskyFactor(d)`:
 it consumes d(d-1)/2 input coordinates and its nodes receive the `Cholesky`
 factorization of a correlation matrix, read through its factor, as in `L.L`.
@@ -51,7 +53,11 @@ Evaluation owns its workspace and does not modify the parameter vector.
 
 This backend supports univariate, multivariate and `LKJCholesky` distribution factors, including discrete
 observations, native `Uninformative()` factors, and deterministic outputs that are real
-scalars or real arrays.
+scalars or real arrays. A `MixtureModel` of univariate component constructors, such as
+`y ~ MixtureModel([Normal(mean = μ[k], var = 1.0) for k in 1:K], w)`, is one factor.
+Its components may take scalar or vector inputs, such as `Categorical(φ[k])`, and its
+weights `w` are scalar inputs, a constant probability vector or a vector variable,
+such as `w ~ Dirichlet(α)`.
 An uninformative factor adds no prior term. Its parameter still contributes the
 Jacobian of any declared transform. Discrete latent variables are rejected.
 It does not marginalize discrete variables, handle deterministic observations,

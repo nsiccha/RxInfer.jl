@@ -84,19 +84,20 @@ function prepare_mixtures(model)
         discrete = map(component -> discrete_components[component], components)
         allequal(discrete) || throw(ArgumentError("mixture components must have the same value support"))
         fixed_weights = nothing
-        if weights isa GraphPPL.NodeLabel
-            properties = GraphPPL.getproperties(model[weights])
-            value = GraphPPL.value(properties)
-            GraphPPL.is_constant(properties) && value isa AbstractVector{<:Real} ||
-                throw(ArgumentError("mixture weights must be scalar graph inputs or a constant probability vector"))
+        if weights isa GraphPPL.NodeLabel && GraphPPL.is_constant(GraphPPL.getproperties(model[weights]))
+            value = GraphPPL.value(GraphPPL.getproperties(model[weights]))
+            value isa AbstractVector{<:Real} ||
+                throw(ArgumentError("constant mixture weights must be a probability vector"))
             uses[weights] == weight_uses[weights] ||
                 throw(ArgumentError("a constant mixture probability vector cannot also be used as a scalar value"))
             fixed_weights = Tuple(deepcopy(value))
             push!(captured_constants, weights)
             weights = ()
         end
+        # Otherwise the weights are scalar graph inputs, or one vector-valued
+        # variable such as `θ ~ Dirichlet(α)`, whose length MixtureModel checks.
         probabilities = isnothing(fixed_weights) ? weights : fixed_weights
-        length(probabilities) == length(components) ||
+        probabilities isa GraphPPL.NodeLabel || length(probabilities) == length(components) ||
             throw(ArgumentError("MixtureModel requires equally sized component and probability vectors"))
         factor = MixtureFactor(map(component -> constructors[component], components), fixed_weights)
         arguments = map(component -> component_arguments[component], components)

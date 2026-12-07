@@ -737,13 +737,18 @@ function batch_density(transforms, constants, original_operations, scores, shape
     return BatchedGraphLogDensity{C, typeof(coordinates), typeof(blocks)}(coordinates, length(transforms), blocks, nresults)
 end
 
-constant_eltype(value::AbstractArray) = float(eltype(value))
 # Parameters, results and fused expressions are scalar; array results are not.
 scalar_reference(r::Union{ConstantRef, RuntimeConstantRef}, constants) = constants[reference_index(r)] isa Real
 scalar_reference(r::RuntimeArrayRef, constants) = false
 scalar_reference(r::Tuple, constants) = false
 scalar_reference(r, constants) = true
-constant_eltype(value) = typeof(float(value))
+# The scalar type of parameters and results widens to that of numeric constants.
+# Other constants, such as a `1e-6 * I` jitter or a function, do not hold scalars
+# of the graph and leave it unchanged.
+constant_eltype(value::Number) = typeof(float(value))
+constant_eltype(value::AbstractArray{<:Number}) = float(eltype(value))
+constant_eltype(value::UniformScaling) = float(eltype(value))
+constant_eltype(value) = Bool
 
 function array_batch(operation, constants, slots)
     args = operation.args
@@ -871,7 +876,7 @@ function prepare(model, data, parameters, transforms, evaluation = :traced)
     all(name -> name in parameter_names, keys(transforms)) || throw(ArgumentError("transform for an unknown parameter"))
     any(block_transform, transforms) &&
         return prepare_coordinate_blocks(model, data, parameters, transforms, evaluation)
-    return prepare_graph(model, data, parameters, transforms, evaluation, Dict{Symbol, Int}(), Int[])
+    return prepare_graph(model, data, parameters, transforms, evaluation, Dict{Symbol, Int}(), Any[])
 end
 
 # `cholesky_blocks` maps each LKJCholesky parameter to the size of its
@@ -1005,6 +1010,8 @@ function prepare_graph(model, data, parameters, transforms, evaluation, cholesky
     cholesky_coordinate_ranges = UnitRange{Int}[]
     for name in parameters
         ncoordinates = 0
+        # The coordinate count of each multivariate variable under this name.
+        vector_lengths = Int[]
         for label in parameter_labels(context, name)
             transform = parameter_transforms[label]
             n = lengths(label)
@@ -1028,11 +1035,12 @@ function prepare_graph(model, data, parameters, transforms, evaluation, cholesky
                 push!(operations, Operation(coordinate_value(n), Tuple(RuntimeParameterRef(i) for i in first:(first + ncount - 1))))
                 refs[label] = RuntimeResultRef(length(operations))
                 ncoordinates += ncount
+                push!(vector_lengths, ncount)
             end
         end
         haskey(cholesky_blocks, name) && ncoordinates != cholesky_blocks[name]^2 &&
             throw(ArgumentError("CorrCholeskyFactor requires an LKJCholesky variable of the same size: $name"))
-        push!(sizes, ncoordinates)
+        push!(sizes, (; total = ncoordinates, vector_lengths))
     end
     for label in randoms
         haskey(refs, label) || haskey(producers, label) ||
@@ -1117,7 +1125,14 @@ function prepare_graph(model, data, parameters, transforms, evaluation, cholesky
     # not disappear silently. Each one is still evaluated only once.
     foreach(resolve, keys(producers))
     fusion_budget = evaluation === :nodes ? 0 : 32
-    if scalar_graph && length(operations) >= 128 && all(op -> batchable_function(op.f), operations)
+    # A large scalar graph batches when every node is arithmetic the workspace
+    # knows or, at the representative point, every other deterministic node
+    # returns a floating scalar, as a user's `logistic` does. A node with another
+    # Real result keeps the typed straight-line evaluator.
+    float_scalar(i) = batchable_function(operations[i].f) ||
+        !(i in scalar_by_construction) && values[i] isa AbstractFloat
+    if scalar_graph && length(operations) >= 128 && (all(op -> batchable_function(op.f), operations) ||
+            representative(length(operations)) && all(float_scalar, eachindex(operations)))
         return batch_density(scalar_transforms, constants, operations, scores, fill(nothing, length(operations)), fusion_budget)
     end
     # Graphs with arrays batch their scalar nodes once they are large; an array
