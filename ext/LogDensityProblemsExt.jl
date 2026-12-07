@@ -216,7 +216,15 @@ struct RowArrayBatch{F, A}
     arguments::A
     length::Int
 end
-const AnyArrayBatch = Union{ArrayBatch, CoordinateArrayBatch, GatheredArrayBatch, RowArrayBatch}
+# The coordinates of several multivariate variables of one length, such as an
+# array of Dirichlet variables, as one vector per variable. They are kept as the
+# rows of one batch, like a row array batch's results, so that neither the
+# batch's type nor the generated code grows with the number of variables.
+struct CoordinateRowsBatch
+    starts::Vector{Int}
+    length::Int
+end
+const AnyArrayBatch = Union{ArrayBatch, CoordinateArrayBatch, CoordinateRowsBatch, GatheredArrayBatch, RowArrayBatch}
 
 function coordinate_batches(transforms)
     types = unique(typeof.(transforms))
@@ -357,6 +365,13 @@ end
     return Expr(:block, body..., :(return lp))
 end
 @inline evaluate_array(results, arrays, parameters, batch::CoordinateArrayBatch) = parameters[batch.indices]
+function evaluate_array(results, arrays, parameters, batch::CoordinateRowsBatch)
+    rows = Vector{Vector{eltype(results)}}(undef, length(batch.starts))
+    @inbounds for (i, start) in enumerate(batch.starts)
+        rows[i] = parameters[start:(start + batch.length - 1)]
+    end
+    return rows
+end
 @generated function evaluate_array(results, arrays, parameters, batch::GatheredArrayBatch{C}) where {C}
     hoisted = Expr[]
     value = batch_column_expression(C, :(batch.column), :i, hoisted)
@@ -676,10 +691,13 @@ function batch_density(transforms, constants, original_operations, scores, shape
     for (i, operation) in enumerate(operations)
         array_flags[i] || continue
         shape = kept_shapes[i]
-        # Coordinates keep their own contiguous batch. Non-vector results also
-        # keep distinct groups: their vector-valued readers cannot share a
-        # row batch, because each still reads a separate array slot.
-        key = operation.f === collect_coordinates || length(shape) != 1 ? (:array, outputs[i]) :
+        # The contiguous coordinates of multivariate variables of one length
+        # share a group, so that their readers, such as the factors of an array
+        # of Dirichlet variables, read its rows. Other coordinates and
+        # non-vector results keep distinct groups: their vector-valued readers
+        # cannot share a row batch, because each still reads a separate array slot.
+        key = contiguous_coordinates(operation) && length(shape) == 1 ? (op_depths[i], :coordinates, shape) :
+            operation.f === collect_coordinates || length(shape) != 1 ? (:array, outputs[i]) :
             (op_depths[i], typeof(operation.f), reference_kind(operation.args, constants, group_of), shape)
         g = get!(row_keys, key) do
             push!(row_members, Int[])
@@ -723,6 +741,8 @@ function batch_density(transforms, constants, original_operations, scores, shape
         if key[2] === :array
             return array_batch(first_op, constants, slots)
         end
+        key[2] === :rows && first_op.f === collect_coordinates &&
+            return CoordinateRowsBatch([operations[i].args[1].index for i in indices], only(kept_shapes[first(indices)]))
         F = typeof(first_op.f)
         functions = F[operations[i].f for i in indices]
         arguments = ntuple(length(first_op.args)) do j
@@ -750,12 +770,13 @@ constant_eltype(value::AbstractArray{<:Number}) = float(eltype(value))
 constant_eltype(value::UniformScaling) = float(eltype(value))
 constant_eltype(value) = Bool
 
+contiguous_coordinates(operation) = operation.f === collect_coordinates &&
+    all(r -> r isa RuntimeParameterRef, operation.args) &&
+    all(i -> operation.args[i].index == operation.args[1].index + i - 1, eachindex(operation.args))
+
 function array_batch(operation, constants, slots)
     args = operation.args
-    if operation.f === collect_coordinates && all(r -> r isa RuntimeParameterRef, args) &&
-            all(i -> args[i].index == args[1].index + i - 1, eachindex(args))
-        return CoordinateArrayBatch(args[1].index:args[end].index)
-    end
+    contiguous_coordinates(operation) && return CoordinateArrayBatch(args[1].index:args[end].index)
     if operation.f === vcat && length(args) > 1 && all(r -> scalar_reference(r, constants), args)
         kind = reference_kind(first(args), constants)
         if all(r -> isequal(reference_kind(r, constants), kind), args)

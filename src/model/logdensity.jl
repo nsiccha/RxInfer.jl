@@ -20,7 +20,7 @@ once per scalar parameter. An array parameter may instead use
 parameter's position, produces K scalar graph values, and contributes one block
 Jacobian. K=1 consumes no input coordinates. A multivariate variable of length K,
 such as `θ ~ Dirichlet(α)`, takes the same transform, and so does an array of them,
-such as `θ[m] ~ Dirichlet(α)`: each variable is one simplex block, in array order.
+such as `θ[m] ~ Dirichlet(α)`: each variable is one simplex, in array order.
 This uses the library's centered stick-breaking convention. A variable with a prebuilt `LKJCholesky(d, η)` prior
 (`prior = LKJCholesky(d, η); L ~ prior`) takes `TransformVariables.CorrCholeskyFactor(d)`:
 it consumes d(d-1)/2 input coordinates and its nodes receive the `Cholesky`

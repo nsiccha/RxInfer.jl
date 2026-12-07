@@ -10,6 +10,16 @@ struct CoordinateBlock{T}
     output::UnitRange{Int}
 end
 
+# An array of equally sized simplex variables, such as `θ[m] ~ Dirichlet(α)` for
+# each m: one block that transforms each variable's coordinates in turn, so
+# that neither its type nor the generated code grows with the number of variables.
+struct SimplexArrayBlock
+    transform::TransformVariables.UnitSimplex
+    input::UnitRange{Int}
+    output::UnitRange{Int}
+    count::Int
+end
+
 struct BlockTransformedLogDensity{P, B}
     problem::P
     blocks::B
@@ -35,6 +45,23 @@ end
     @inbounds for (output, value) in zip(block.output, values)
         isfinite(value) || return oftype(logjac, -Inf)
         parameters[output] = value
+    end
+    return logjac
+end
+
+function expand_coordinates!(parameters, x, block::SimplexArrayBlock)
+    dimension = TransformVariables.dimension(block.transform)
+    logjac = zero(eltype(parameters))
+    for j in 1:block.count
+        input = first(block.input) + (j - 1) * dimension
+        offset = first(block.output) + (j - 1) * (dimension + 1) - 1
+        values, l = TransformVariables.transform_and_logjac(block.transform, x[input:(input + dimension - 1)])
+        isfinite(l) || return oftype(logjac, -Inf)
+        @inbounds for (i, value) in enumerate(values)
+            isfinite(value) || return oftype(logjac, -Inf)
+            parameters[offset + i] = value
+        end
+        logjac += l
     end
     return logjac
 end
@@ -90,15 +117,15 @@ function prepare_coordinate_blocks(model, data, parameters, transforms, evaluati
         noutput = size.total
         if transform isa TransformVariables.UnitSimplex && !isempty(size.vector_lengths)
             # Multivariate variables, such as `θ ~ Dirichlet(α)` or an array of
-            # them: each variable is one simplex with its own block.
+            # them: one block, in which each variable is one simplex.
             dimension = TransformVariables.dimension(transform)
             length(size.vector_lengths) * (dimension + 1) == noutput && all(==(dimension + 1), size.vector_lengths) ||
                 throw(DimensionMismatch("UnitSimplex size does not match each variable of parameter $name"))
-            for _ in size.vector_lengths
-                push!(blocks, CoordinateBlock(deepcopy(transform), (ninputs + 1):(ninputs + dimension), (noutputs + 1):(noutputs + dimension + 1)))
-                ninputs += dimension
-                noutputs += dimension + 1
-            end
+            count = length(size.vector_lengths)
+            push!(blocks, SimplexArrayBlock(deepcopy(transform), (ninputs + 1):(ninputs + count * dimension),
+                (noutputs + 1):(noutputs + count * (dimension + 1)), count))
+            ninputs += count * dimension
+            noutputs += count * (dimension + 1)
             continue
         elseif transform isa TransformVariables.UnitSimplex
             # An array of scalar variables is one simplex.

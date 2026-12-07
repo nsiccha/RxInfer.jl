@@ -260,3 +260,26 @@ end
         check_simplex_gradient(problem, q, expected, gradient; registered_enzyme_defect = true)
     end
 end
+
+@testset "Many Dirichlet variables keep the evaluator's size fixed" begin
+    # One coordinate block for the array of Dirichlet variables, and one row batch
+    # for their coordinates, whatever the number of documents.
+    K, V, N = 3, 4, 240
+    alpha, beta = [0.8 + k / 4 for k in 1:K], [1.2 + v / 5 for v in 1:V]
+    w = [1 + (5i) % V for i in 1:N]
+    batch_counts = map((3, 60)) do M
+        doc = [1 + (7i) % M for i in 1:N]
+        problem = logdensity_model(
+            dirichlet_topic_mixture(; doc, alpha, beta, M, K); data = (; w), parameters = (:theta, :phi),
+            transforms = (theta = TV.UnitSimplex(K), phi = TV.UnitSimplex(V))
+        )
+        @test length(problem.blocks) == 2
+        if M == 60
+            q = [0.5 * sin(0.7i) for i in 1:LogDensityProblems.dimension(problem)]
+            expected, gradient = topic_mixture_reference(q, w, doc, alpha, beta, M, K)
+            check_simplex_gradient(problem, q, expected, gradient; registered_enzyme_defect = true)
+        end
+        fieldcount(typeof(problem.problem.batches))
+    end
+    @test allequal(batch_counts)
+end
