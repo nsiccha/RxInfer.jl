@@ -146,8 +146,9 @@ end
 end
 
 @testset "Matrix(L) in a batched graph keeps the density intact after a gradient" begin
-    # Ordinary Enzyme Reverse writes derivatives into this density's constants, an
-    # open Enzyme defect; the same call with runtime activity leaves them intact.
+    # Registered Enzyme's ordinary Reverse writes derivatives into this density's
+    # constants, an Enzyme defect. Enzyme dogfood's repair `boxed_constant_record`
+    # keeps them intact, and so does the same call with runtime activity.
     N = 200
     x = [sin(0.37i) for i in 1:N]
     y = [cos(0.21i) for i in 1:N]
@@ -163,7 +164,12 @@ end
     @test LogDensityProblems.logdensity(p, [-1.4]) ≈ expected rtol = 1.0e-12
     _, g = enzyme_gradient(p, [0.3])
     @test g ≈ gradient rtol = 1.0e-6
-    @test_broken isapprox(LogDensityProblems.logdensity(p, [-1.4]), expected; rtol = 1.0e-12)
+    intact = isapprox(LogDensityProblems.logdensity(p, [-1.4]), expected; rtol = 1.0e-12)
+    if isdefined(Enzyme, :has_dogfood_repair) && Enzyme.has_dogfood_repair(:boxed_constant_record)
+        @test intact
+    else
+        @test_broken intact
+    end
     p = build()
     g = zeros(1)
     Enzyme.autodiff(

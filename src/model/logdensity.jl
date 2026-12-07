@@ -23,8 +23,9 @@ stick-breaking convention. A variable with a prebuilt `LKJCholesky(d, η)` prior
 (`prior = LKJCholesky(d, η); L ~ prior`) takes `TransformVariables.CorrCholeskyFactor(d)`:
 it consumes d(d-1)/2 input coordinates and its nodes receive the `Cholesky`
 factorization of a correlation matrix, read through its factor, as in `L.L`.
-In graphs evaluated as loops, ordinary Enzyme Reverse currently differentiates
-`Matrix(L)` correctly only with runtime activity (`Enzyme.set_runtime_activity`).
+In graphs evaluated as loops, Enzyme 0.13.221's ordinary Reverse differentiates
+`Matrix(L)` correctly only with runtime activity (`Enzyme.set_runtime_activity`),
+because of an Enzyme defect.
 Multiple blocks and scalar transforms may coexist.
 Transforms are explicit: the adapter does not infer a support from a prior.
 
