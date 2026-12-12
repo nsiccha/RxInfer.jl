@@ -1,0 +1,342 @@
+{
+  "schema": 1,
+  "prepared_at": "2026-12-12T21:39:34Z",
+  "line": {
+    "repo": "nsiccha/RxInfer.jl",
+    "ref": "dogfood",
+    "sha": "a76595d1de98c6cb13a4ffb489b7818220b111b8"
+  },
+  "upstream": {
+    "repo": "ReactiveBayes/RxInfer.jl",
+    "ref": "main",
+    "sha": "e43674e63322c7ac06b2c7071127bcc52bad657a"
+  },
+  "problems": [
+    {
+      "id": "graph-density",
+      "title": "Evaluate graph models through LogDensityProblems",
+      "summary": "An optional adapter exposes the graph as a log density with scalar transformations and support for observed discrete factors.",
+      "role": "fix",
+      "upstream_refs": [
+        {
+          "url": "https://github.com/ReactiveBayes/RxInfer.jl/pull/713",
+          "relation": "related"
+        }
+      ],
+      "draft": null,
+      "fix": {
+        "originals": [
+          "05961ad1357406658e5321786c118db1af444eda",
+          "90304c71a279c2b221989555601f6e4ad8caa2e8",
+          "4f5ae9adc917fca5fb3e69069b744a2fc5e0a032",
+          "d3f89d96fdb06530cdbf056012e6c42ef6fb1b5e",
+          "6a8a8249c865df2b8f4836313c0529872ed0f444",
+          "83eac77b5f7cf618c70f76190d96208e366228fe",
+          "03c8bfe675082752835305a6937aabafbabe04ef",
+          "dc0b215389d40fd9b40185c38fac6a0ff20db32a",
+          "b9717353fba68ede9364b19485b4b50662e0e6c9"
+        ],
+        "commits": []
+      },
+      "depends_on": [],
+      "requires": [],
+      "validation": [
+        {
+          "base": "a76595d1de98c6cb13a4ffb489b7818220b111b8",
+          "tests": [
+            "Focused log-density tests"
+          ],
+          "result": "not-run",
+          "detail": "No execution result for this check in the current review."
+        }
+      ]
+    },
+    {
+      "id": "batch",
+      "title": "Compile repeated density factors",
+      "summary": "Large arrays can cause the evaluator to grow with each factor. Compact kernels share repeated computations and handle per-observation values.",
+      "role": "fix",
+      "upstream_refs": [
+        {
+          "url": "https://github.com/ReactiveBayes/RxInfer.jl/pull/713",
+          "relation": "related"
+        }
+      ],
+      "draft": null,
+      "fix": {
+        "originals": [
+          "557701de859c7d53b97164ccfcbcfe4c9ae8f91b",
+          "77ae3b3202e1b71a5ead1408346f19157922330d",
+          "3f8fff41eb8364abc4ffb979ec5e693dac5f48c0",
+          "1f183d20d697ba096f113ab1c88a57d7303dd969",
+          "1c5889289f5ee2a50103d5790871363300c79554",
+          "8b0d5f4bbbb012d900f202f257a3362066674955",
+          "5b41ec04f14c92e75e4c705b59e57d9510595177",
+          "40e19a2de1d4c6acd974fe4555cc3df23833dd36"
+        ],
+        "commits": []
+      },
+      "depends_on": [
+        "graph-density"
+      ],
+      "requires": [],
+      "validation": [
+        {
+          "base": "a76595d1de98c6cb13a4ffb489b7818220b111b8",
+          "tests": [
+            "Focused log-density tests"
+          ],
+          "result": "not-run",
+          "detail": "No execution result for this check in the current review."
+        }
+      ]
+    },
+    {
+      "id": "binomial-logit",
+      "title": "Evaluate binomial counts on the logit scale",
+      "summary": "A native binomial-logit distribution keeps count likelihoods stable at extreme logits.",
+      "role": "fix",
+      "upstream_refs": [
+        {
+          "url": "https://github.com/ReactiveBayes/RxInfer.jl/pull/713",
+          "relation": "related"
+        }
+      ],
+      "draft": null,
+      "fix": {
+        "originals": [
+          "7833aa38a1f615824f044d5891925d8cfae823d1",
+          "75cda5970692dee41e205c6b4567b4ed889721e0"
+        ],
+        "commits": []
+      },
+      "depends_on": [
+        "graph-density"
+      ],
+      "requires": [],
+      "validation": [
+        {
+          "base": "a76595d1de98c6cb13a4ffb489b7818220b111b8",
+          "tests": [
+            "BinomialLogit distribution test set"
+          ],
+          "result": "passed",
+          "detail": "All 435 distribution checks passed, including comparisons with a high-precision oracle. The differentiation tests were outside this run.",
+          "julia": "1.10.12"
+        },
+        {
+          "base": "a76595d1de98c6cb13a4ffb489b7818220b111b8",
+          "tests": [
+            "Enzyme and graph density tests"
+          ],
+          "result": "not-run",
+          "detail": "No execution result for this check in the current review."
+        }
+      ]
+    },
+    {
+      "id": "mixtures",
+      "title": "Evaluate univariate mixtures",
+      "summary": "Mixture nodes need a native log-density rule for their component weights and observations.",
+      "role": "fix",
+      "upstream_refs": [
+        {
+          "url": "https://github.com/ReactiveBayes/RxInfer.jl/pull/713",
+          "relation": "related"
+        }
+      ],
+      "draft": null,
+      "fix": {
+        "originals": [
+          "fc846b024567a0fc5f99f34d35b0883b73ea13f6"
+        ],
+        "commits": []
+      },
+      "depends_on": [
+        "graph-density"
+      ],
+      "requires": [],
+      "validation": [
+        {
+          "base": "a76595d1de98c6cb13a4ffb489b7818220b111b8",
+          "tests": [
+            "Focused log-density tests"
+          ],
+          "result": "not-run",
+          "detail": "No execution result for this check in the current review."
+        }
+      ]
+    },
+    {
+      "id": "operators",
+      "title": "Lower chained model expressions",
+      "summary": "Chained deterministic operators must be folded into graph operations.",
+      "role": "fix",
+      "upstream_refs": [
+        {
+          "url": "https://github.com/ReactiveBayes/RxInfer.jl/pull/713",
+          "relation": "related"
+        }
+      ],
+      "draft": null,
+      "fix": {
+        "originals": [
+          "9f831962229d492a140730a4fbdb5710be2abb19"
+        ],
+        "commits": []
+      },
+      "depends_on": [
+        "graph-density"
+      ],
+      "requires": [],
+      "validation": [
+        {
+          "base": "a76595d1de98c6cb13a4ffb489b7818220b111b8",
+          "tests": [
+            "Focused log-density tests"
+          ],
+          "result": "not-run",
+          "detail": "No execution result for this check in the current review."
+        }
+      ]
+    },
+    {
+      "id": "simplex",
+      "title": "Transform simplex coordinates",
+      "summary": "The adapter needs a coordinate transform for native simplex blocks.",
+      "role": "fix",
+      "upstream_refs": [
+        {
+          "url": "https://github.com/ReactiveBayes/RxInfer.jl/pull/713",
+          "relation": "related"
+        }
+      ],
+      "draft": null,
+      "fix": {
+        "originals": [
+          "3987c0d83737dfbddc209174a9a4618a5b67b697"
+        ],
+        "commits": []
+      },
+      "depends_on": [
+        "graph-density"
+      ],
+      "requires": [],
+      "validation": [
+        {
+          "base": "a76595d1de98c6cb13a4ffb489b7818220b111b8",
+          "tests": [
+            "Focused log-density tests"
+          ],
+          "result": "not-run",
+          "detail": "No execution result for this check in the current review."
+        }
+      ]
+    },
+    {
+      "id": "multivariate",
+      "title": "Evaluate vector variables and constant arrays",
+      "summary": "The adapter needs to handle array constants and identity covariance in multivariate log densities.",
+      "role": "fix",
+      "upstream_refs": [
+        {
+          "url": "https://github.com/ReactiveBayes/RxInfer.jl/pull/713",
+          "relation": "related"
+        }
+      ],
+      "draft": null,
+      "fix": {
+        "originals": [
+          "782cebe1a8ab3d0ecf023c4faf99fdd1f448b4e7",
+          "59eb69c1f71127888a90cedc2c0082f2d403924a"
+        ],
+        "commits": []
+      },
+      "depends_on": [
+        "graph-density"
+      ],
+      "requires": [],
+      "validation": [
+        {
+          "base": "a76595d1de98c6cb13a4ffb489b7818220b111b8",
+          "tests": [
+            "Focused log-density tests"
+          ],
+          "result": "not-run",
+          "detail": "No execution result for this check in the current review."
+        }
+      ]
+    },
+    {
+      "id": "cholesky",
+      "title": "Transform LKJ Cholesky variables",
+      "summary": "The adapter uses correlation Cholesky coordinates. The tests track the differentiation limitation when converting the factor to a matrix.",
+      "role": "fix",
+      "upstream_refs": [
+        {
+          "url": "https://github.com/ReactiveBayes/RxInfer.jl/pull/713",
+          "relation": "related"
+        }
+      ],
+      "draft": null,
+      "fix": {
+        "originals": [
+          "2739bce9cf72cc43afd8f04416657847bdbf3949",
+          "82063f61e8268b3831b3295db972e3f4db82abff",
+          "768b5a7af5cb75c3ba1eec862a2a2675c26b6392"
+        ],
+        "commits": []
+      },
+      "depends_on": [
+        "multivariate"
+      ],
+      "requires": [],
+      "validation": [
+        {
+          "base": "a76595d1de98c6cb13a4ffb489b7818220b111b8",
+          "tests": [
+            "Focused log-density tests"
+          ],
+          "result": "not-run",
+          "detail": "No execution result for this check in the current review."
+        }
+      ]
+    },
+    {
+      "id": "dirichlet",
+      "title": "Batch Dirichlet variables and weighted mixtures",
+      "summary": "Vector-valued Dirichlet nodes need batched evaluation without growing tuples. The evaluator also handles user scalar functions.",
+      "role": "fix",
+      "upstream_refs": [
+        {
+          "url": "https://github.com/ReactiveBayes/RxInfer.jl/pull/713",
+          "relation": "related"
+        }
+      ],
+      "draft": null,
+      "fix": {
+        "originals": [
+          "43ffc7ede923293a55b017022869141c2551c666",
+          "a76595d1de98c6cb13a4ffb489b7818220b111b8"
+        ],
+        "commits": []
+      },
+      "depends_on": [
+        "simplex",
+        "mixtures",
+        "batch"
+      ],
+      "requires": [],
+      "validation": [
+        {
+          "base": "a76595d1de98c6cb13a4ffb489b7818220b111b8",
+          "tests": [
+            "Focused log-density tests"
+          ],
+          "result": "not-run",
+          "detail": "No execution result for this check in the current review."
+        }
+      ]
+    }
+  ]
+}
