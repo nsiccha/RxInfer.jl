@@ -1,15 +1,15 @@
 {
   "schema": 1,
-  "prepared_at": "2026-12-12T21:39:34Z",
+  "prepared_at": "2026-12-19T21:36:46Z",
   "line": {
     "repo": "nsiccha/RxInfer.jl",
     "ref": "dogfood",
-    "sha": "a76595d1de98c6cb13a4ffb489b7818220b111b8"
+    "sha": "882bb40995cd4ae00324a9c77df2d524619a3a1b"
   },
   "upstream": {
     "repo": "ReactiveBayes/RxInfer.jl",
     "ref": "main",
-    "sha": "e43674e63322c7ac06b2c7071127bcc52bad657a"
+    "sha": "1f70f486f2dfc29a0a553d09b78a5ddcbe3a88e4"
   },
   "problems": [
     {
