@@ -1,21 +1,21 @@
 {
   "schema": 1,
-  "prepared_at": "2026-12-19T21:36:46Z",
+  "prepared_at": "2026-12-26T19:19:45Z",
   "line": {
     "repo": "nsiccha/RxInfer.jl",
     "ref": "dogfood",
-    "sha": "882bb40995cd4ae00324a9c77df2d524619a3a1b"
+    "sha": "6bd049dd3419de929e0e057231f8336a8e6a8ce5"
   },
   "upstream": {
     "repo": "ReactiveBayes/RxInfer.jl",
     "ref": "main",
-    "sha": "1f70f486f2dfc29a0a553d09b78a5ddcbe3a88e4"
+    "sha": "3e28923db2db834d221065d61694754c82f340a8"
   },
   "problems": [
     {
       "id": "graph-density",
       "title": "Evaluate graph models through LogDensityProblems",
-      "summary": "An optional adapter exposes the graph as a log density with scalar transformations and support for observed discrete factors.",
+      "summary": "The adapter exposes graph log densities with scalar transformations and observed discrete factors. It uses GraphPPL 4 node labels. RxInfer 6.4 requires GraphPPL 5, where the extension fails to load because NodeLabel is undefined. The branch integrates upstream through 6.3.0.",
       "role": "fix",
       "upstream_refs": [
         {
@@ -42,12 +42,12 @@
       "requires": [],
       "validation": [
         {
-          "base": "a76595d1de98c6cb13a4ffb489b7818220b111b8",
+          "base": "6bd049dd3419de929e0e057231f8336a8e6a8ce5",
           "tests": [
-            "Focused log-density tests"
+            "Graph semantics, data ownership and validation"
           ],
-          "result": "not-run",
-          "detail": "No execution result for this check in the current review."
+          "result": "passed",
+          "detail": "All 14 graph and data ownership checks passed with GraphPPL 4.10.0 and the ExponentialFamily fork. This run did not test differentiation."
         }
       ]
     },
@@ -125,12 +125,12 @@
           "julia": "1.10.12"
         },
         {
-          "base": "a76595d1de98c6cb13a4ffb489b7818220b111b8",
+          "base": "6bd049dd3419de929e0e057231f8336a8e6a8ce5",
           "tests": [
-            "Enzyme and graph density tests"
+            "BinomialLogit distribution"
           ],
-          "result": "not-run",
-          "detail": "No execution result for this check in the current review."
+          "result": "passed",
+          "detail": "All 435 distribution checks passed, including the high-precision reference. This run did not test differentiation."
         }
       ]
     },
